@@ -4,7 +4,7 @@ const TOP=new Set(TOP_TITLES.map(norm));
 let overrides=load(),steamGames=new Map(),games=window.GAMES||[],selected=new Set(),coverMap={};
 const $=s=>document.querySelector(s);
 function load(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}")}catch{return{}}}
-function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(overrides));queueRemoteSave()}
+function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(overrides));localStorage.setItem("my-game-backlog-updated",String(Date.now()));queueRemoteSave()}
 function norm(s){return String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"")}
 function state(g){return overrides[g.id]?.status||(steamGames.has(norm(g.title))?"played":"unplayed")}
 function tier(g){return overrides[g.id]?.tier||(TOP.has(norm(g.title))?"S":"Unranked")}
@@ -118,6 +118,7 @@ function queueRemoteSave(delay=1200){
 }
 async function syncNow(){if(!githubToken()){connectGitHub();return}await loadRemote()}
 takeOAuthToken();
+if(localStorage.getItem(STORAGE_KEY)&&!localStorage.getItem("my-game-backlog-updated")) localStorage.setItem("my-game-backlog-updated",String(Date.now()));
 const syncButton=document.createElement("button");
 syncButton.id="github-sync";syncButton.className="secondary";syncButton.textContent=githubToken()?"Sync GitHub ↻":"Connect GitHub";
 syncButton.addEventListener("click",()=>githubToken()?syncNow():connectGitHub());
