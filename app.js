@@ -4,7 +4,7 @@ const TOP=new Set(TOP_TITLES.map(norm));
 let overrides=load(),steamGames=new Map(),games=window.GAMES||[],selected=new Set(),coverMap={};
 const $=s=>document.querySelector(s);
 function load(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}")}catch{return{}}}
-function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(overrides))}
+function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(overrides));queueRemoteSave()}
 function norm(s){return String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"")}
 function state(g){return overrides[g.id]?.status||(steamGames.has(norm(g.title))?"played":"unplayed")}
 function tier(g){return overrides[g.id]?.tier||(TOP.has(norm(g.title))?"S":"Unranked")}
@@ -38,3 +38,88 @@ $("#clear-selection").onclick=()=>{selected.clear();render()};
 $("#export").onclick=()=>{let blob=new Blob([JSON.stringify({version:2,profile:PROFILE,overrides},null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-game-backlog.json";a.click();URL.revokeObjectURL(a.href)};
 $("#import").onchange=async e=>{try{let file=e.target.files[0];if(!file)return;let data=JSON.parse(await file.text());if(!data.overrides||typeof data.overrides!=="object")throw Error("Invalid backup");overrides=data.overrides;save();render();$("#sync-status").textContent="Progress and tier ratings imported."}catch(err){$("#sync-status").textContent="Import failed: "+err.message}};
 $("#bulk-tier").onchange=render;$("#bulk-status").onchange=render;render();\nfetch("covers.json").then(r=>r.ok?r.json():{}).then(data=>{coverMap=data||{};render()}).catch(()=>{});\n
+
+// GitHub-backed cross-device progress sync. Local edits remain available offline.
+const SYNC_CONFIG = window.BACKLOG_SYNC_CONFIG || {};
+const TOKEN_KEY = "my-game-backlog-github-session";
+let remoteSaveTimer = null, remoteSha = null, remoteReady = false, remoteBusy = false;
+function syncMessage(message){ const el=$("#sync-status"); if(el) el.textContent=message; }
+function githubToken(){ return sessionStorage.getItem(TOKEN_KEY); }
+function takeOAuthToken(){
+  const match = location.hash.match(/(?:^#|&)github_token=([^&]+)/);
+  if(!match) return;
+  sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(match[1]));
+  history.replaceState(null,"",location.pathname+location.search);
+}
+function connectGitHub(){
+  if(!SYNC_CONFIG.workerUrl || SYNC_CONFIG.workerUrl.includes("REPLACE-WITH")) {
+    syncMessage("GitHub sync setup is not finished: deploy the Cloudflare Worker and set its URL in config.js.");
+    return;
+  }
+  location.href = SYNC_CONFIG.workerUrl.replace(/\/$/,"") + "/auth/start";
+}
+async function githubRequest(path, options={}){
+  const response=await fetch("https://api.github.com"+path,{
+    ...options,
+    headers:{
+      "Accept":"application/vnd.github+json",
+      "Authorization":"Bearer "+githubToken(),
+      "X-GitHub-Api-Version":"2022-11-28",
+      ...(options.headers||{})
+    }
+  });
+  if(!response.ok) throw new Error("GitHub API "+response.status+": "+(await response.text()).slice(0,180));
+  return response.status===204?null:response.json();
+}
+function encodeBase64Utf8(value){const bytes=new TextEncoder().encode(value);let binary="";bytes.forEach(b=>binary+=String.fromCharCode(b));return btoa(binary)}
+function decodeBase64Utf8(value){const binary=atob(value.replace(/\n/g,""));const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));return new TextDecoder().decode(bytes)}
+function progressPayload(){return JSON.stringify({version:2,profile:PROFILE,overrides,updatedAt:new Date().toISOString()},null,2)+"\n"}
+async function loadRemote(){
+  if(!githubToken()) return;
+  if(!SYNC_CONFIG.owner||!SYNC_CONFIG.repo) return;
+  try{
+    const me=await githubRequest("/user");
+    const path="/repos/"+SYNC_CONFIG.owner+"/"+SYNC_CONFIG.repo+"/contents/progress.json?ref="+encodeURIComponent(SYNC_CONFIG.branch||"main");
+    let remote;
+    try{remote=await githubRequest(path)}catch(e){if(!String(e).includes("404"))throw e}
+    if(remote){
+      remoteSha=remote.sha;
+      const data=JSON.parse(decodeBase64Utf8(remote.content));
+      const localTime=Number(localStorage.getItem("my-game-backlog-updated")||0);
+      const remoteTime=Date.parse(data.updatedAt||0)||0;
+      if(data.overrides && remoteTime>localTime){overrides=data.overrides;localStorage.setItem(STORAGE_KEY,JSON.stringify(overrides));localStorage.setItem("my-game-backlog-updated",String(remoteTime));render()}
+      else if(!remoteTime || localTime>=remoteTime){queueRemoteSave(300)}
+    } else {remoteSha=null; await writeRemote()}
+    remoteReady=true;
+    syncMessage("GitHub connected as "+me.login+" · progress sync is on.");
+  }catch(e){syncMessage("GitHub sync error: "+e.message)}
+}
+async function writeRemote(){
+  if(!githubToken()||!SYNC_CONFIG.owner||!SYNC_CONFIG.repo||remoteBusy)return;
+  remoteBusy=true;
+  try{
+    const path="/repos/"+SYNC_CONFIG.owner+"/"+SYNC_CONFIG.repo+"/contents/progress.json";
+    const payload=progressPayload();
+    let current=remoteSha;
+    if(!current){try{const existing=await githubRequest(path+"?ref="+encodeURIComponent(SYNC_CONFIG.branch||"main"));current=existing.sha;remoteSha=current}catch(e){if(!String(e).includes("404"))throw e}}
+    const body={message:"Sync game backlog progress",content:encodeBase64Utf8(payload),branch:SYNC_CONFIG.branch||"main"};
+    if(current)body.sha=current;
+    const saved=await githubRequest(path,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    remoteSha=saved.content.sha;
+    localStorage.setItem("my-game-backlog-updated",String(Date.now()));
+    syncMessage("Saved to GitHub · "+new Date().toLocaleTimeString());
+  }catch(e){syncMessage("GitHub save failed: "+e.message+" · your changes remain saved locally. Use Sync now to retry.")}
+  finally{remoteBusy=false}
+}
+function queueRemoteSave(delay=1200){
+  if(!githubToken()||!remoteReady)return;
+  clearTimeout(remoteSaveTimer);
+  remoteSaveTimer=setTimeout(writeRemote,delay);
+}
+async function syncNow(){if(!githubToken()){connectGitHub();return}await loadRemote()}
+takeOAuthToken();
+const syncButton=document.createElement("button");
+syncButton.id="github-sync";syncButton.className="secondary";syncButton.textContent=githubToken()?"Sync GitHub ↻":"Connect GitHub";
+syncButton.addEventListener("click",()=>githubToken()?syncNow():connectGitHub());
+document.querySelector(".hero-actions")?.append(syncButton);
+if(githubToken())loadRemote();
