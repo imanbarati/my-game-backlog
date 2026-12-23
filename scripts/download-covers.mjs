@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 const source=await fs.readFile("games.js","utf8");
-const block=source.match(/window\\.GAMES\\s*=\\s*\\[([\\s\\S]*?)\\]\\.filter/);
+const block=source.match(/window\.GAMES\s*=\s*\[([\s\S]*?)\]\.filter/);
 if(!block)throw new Error("Could not locate game list in games.js");
-const titles=[...block[1].matchAll(/"((?:\\\\.|[^"])*)"/g)].map(m=>m[1].replace(/\\\\(["\\\\])/g,"$1"));
+const titles=[...block[1].matchAll(/"((?:\\.|[^"])*)"/g)].map(m=>m[1].replace(/\\(["\\])/g,"$1"));
 const dir="assets/covers";await fs.mkdir(dir,{recursive:true});
 const map={};let downloaded=0,missing=0;
 for(let i=0;i<titles.length;i++){
