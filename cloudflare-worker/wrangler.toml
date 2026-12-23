@@ -1,0 +1,6 @@
+name = "my-game-backlog-auth"
+main = "src/index.js"
+compatibility_date = "2026-12-23"
+workers_dev = true
+[vars]
+PAGES_URL = "https://imanbarati.github.io/my-game-backlog/"
