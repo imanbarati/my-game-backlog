@@ -38,7 +38,7 @@ $("#clear-selection").onclick=()=>{selected.clear();render()};
 $("#export").onclick=()=>{let blob=new Blob([JSON.stringify({version:2,profile:PROFILE,overrides},null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-game-backlog.json";a.click();URL.revokeObjectURL(a.href)};
 $("#import").onchange=async e=>{try{let file=e.target.files[0];if(!file)return;let data=JSON.parse(await file.text());if(!data.overrides||typeof data.overrides!=="object")throw Error("Invalid backup");overrides=data.overrides;save();render();$("#sync-status").textContent="Progress and tier ratings imported."}catch(err){$("#sync-status").textContent="Import failed: "+err.message}};
 $("#bulk-tier").onchange=render;$("#bulk-status").onchange=render;render();
-fetch("covers.json").then(r=>r.ok?r.json():{}).then(data=>{coverMap=data||{};render()}).catch(()=>{});\n
+fetch("covers.json").then(r=>r.ok?r.json():{}).then(data=>{coverMap=data||{};render()}).catch(()=>{});
 
 // GitHub-backed cross-device progress sync. Local edits remain available offline.
 const SYNC_CONFIG = window.BACKLOG_SYNC_CONFIG || {};
