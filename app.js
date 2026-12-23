@@ -1,7 +1,7 @@
 const STORAGE_KEY="my-game-backlog-v1";const PROFILE="imanauditore";
 const TOP_TITLES=["Red Dead Redemption 2","Cyberpunk 2077","The Witcher 3: Wild Hunt","Grand Theft Auto V","Elden Ring","Baldur's Gate 3","God of War","Marvel's Spider-Man Remastered","Horizon Zero Dawn","Ghost of Tsushima","The Last of Us Part I","Uncharted: Legacy of Thieves Collection","Resident Evil 4","Resident Evil 2","Alan Wake 2","Control Ultimate Edition","Metro Exodus","DOOM Eternal","Sekiro: Shadows Die Twice","Dark Souls III","Lies of P","Black Myth: Wukong","Hades","Hollow Knight","Celeste","Ori and the Will of the Wisps","Stardew Valley","Portal 2","Half-Life: Alyx","Disco Elysium","Outer Wilds","It Takes Two","Titanfall 2","Mass Effect Legendary Edition","Divinity: Original Sin 2","Persona 5 Royal","Yakuza: Like a Dragon","Forza Horizon 5","Euro Truck Simulator 2","Subnautica","The Witcher 3: Wild Hunt","Red Dead Redemption","Batman: Arkham Knight","Middle-earth: Shadow of War","Hitman World of Assassination","Death Stranding Director's Cut","Returnal","Sifu","Stray","A Plague Tale: Requiem","Resident Evil Village","DOOM","BioShock Infinite","The Talos Principle 2","Inscryption","Slay the Spire","Factorio","RimWorld","Terraria","Valheim","Deep Rock Galactic","Helldivers 2","Warframe","Counter-Strike 2","Hades II","Clair Obscur: Expedition 33","Split Fiction"];
 const TOP=new Set(TOP_TITLES.map(norm));
-let overrides=load(),steamGames=new Map(),games=window.GAMES||[],selected=new Set();
+let overrides=load(),steamGames=new Map(),games=window.GAMES||[],selected=new Set(),coverMap={};
 const $=s=>document.querySelector(s);
 function load(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}")}catch{return{}}}
 function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(overrides))}
@@ -9,7 +9,7 @@ function norm(s){return String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"")}
 function state(g){return overrides[g.id]?.status||(steamGames.has(norm(g.title))?"played":"unplayed")}
 function tier(g){return overrides[g.id]?.tier||(TOP.has(norm(g.title))?"S":"Unranked")}
 function isTop(g){return ["S","A"].includes(tier(g))}
-function coverUrl(title){return "https://steamcdn-a.akamaihd.net/steam/apps/"+(steamGames.get(norm(title))?.appid||"")+"/library_600x900.jpg"}
+function coverUrl(g){const local=coverMap[g.id]?.file;if(local)return local;const appid=steamGames.get(norm(g.title))?.appid;return appid?"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/"+appid+"/library_600x900.jpg":""}
 function render(){
  const q=$("#search").value.toLowerCase(),tf=$("#tier-filter").value,pf=$("#filter").value,sort=$("#sort").value;
  let list=games.filter(g=>g.title.toLowerCase().includes(q)&&(tf==="all"||(tf==="top"?isTop(g):tier(g)===tf))&&(pf==="all"||state(g)===pf));
@@ -18,7 +18,7 @@ function render(){
  if(sort==="name")list.sort((a,b)=>a.title.localeCompare(b.title));
  if(sort==="playtime")list.sort((a,b)=>(steamGames.get(norm(b.title))?.playtime_forever||0)-(steamGames.get(norm(a.title))?.playtime_forever||0));
  if(sort==="recent")list.sort((a,b)=>(steamGames.get(norm(b.title))?.rtime_last_played||0)-(steamGames.get(norm(a.title))?.rtime_last_played||0));
- $("#grid").innerHTML=list.map(g=>{let st=state(g),tr=tier(g),sg=steamGames.get(norm(g.title)),mins=sg?.playtime_forever||0,cover=sg?.appid?coverUrl(g.title):"";
+ $("#grid").innerHTML=list.map(g=>{let st=state(g),tr=tier(g),sg=steamGames.get(norm(g.title)),mins=sg?.playtime_forever||0,cover=coverUrl(g);
  return '<article class="game '+(selected.has(g.id)?"is-selected":"")+'"><label class="game-check"><input type="checkbox" data-select="'+g.id+'" '+(selected.has(g.id)?"checked":"")+' aria-label="Select '+esc(g.title)+'"></label><div class="cover">'+(cover?'<img loading="lazy" src="'+cover+'" alt="" onerror="this.remove()">':'<div class="placeholder">✳</div>')+'<span class="status">'+st+'</span><span class="tier-badge tier-'+tr.toLowerCase()+'">'+tr+'</span></div><div class="game-body"><h3 title="'+esc(g.title)+'">'+esc(g.title)+'</h3><div class="meta">'+(sg?Math.round(mins/60)+'h on Steam':'Catalogue entry')+'</div><label class="field-label">TIER<select data-tier="'+g.id+'" aria-label="Tier for '+esc(g.title)+'"><option value="S" '+(tr==="S"?"selected":"")+'>S · Masterpiece</option><option value="A" '+(tr==="A"?"selected":"")+'>A · Excellent</option><option value="B" '+(tr==="B"?"selected":"")+'>B · Good</option><option value="C" '+(tr==="C"?"selected":"")+'>C · Low priority</option><option value="Unranked" '+(tr==="Unranked"?"selected":"")+'>Unranked</option></select></label><label class="field-label">PROGRESS<select data-status="'+g.id+'" aria-label="Progress for '+esc(g.title)+'"><option value="unplayed" '+(st==="unplayed"?"selected":"")+'>Unplayed</option><option value="played" '+(st==="played"?"selected":"")+'>Played</option><option value="completed" '+(st==="completed"?"selected":"")+'>Completed</option><option value="dropped" '+(st==="dropped"?"selected":"")+'>Dropped</option></select></label></div></article>'}).join("");
  $("#empty").hidden=!!list.length;$("#count").textContent=list.length+" shown";
  const top=games.filter(isTop),played=games.filter(g=>["played","completed","dropped"].includes(state(g))).length,completed=games.filter(g=>state(g)==="completed").length;
@@ -37,4 +37,4 @@ $("#apply-bulk").onclick=()=>{let tr=$("#bulk-tier").value,st=$("#bulk-status").
 $("#clear-selection").onclick=()=>{selected.clear();render()};
 $("#export").onclick=()=>{let blob=new Blob([JSON.stringify({version:2,profile:PROFILE,overrides},null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-game-backlog.json";a.click();URL.revokeObjectURL(a.href)};
 $("#import").onchange=async e=>{try{let file=e.target.files[0];if(!file)return;let data=JSON.parse(await file.text());if(!data.overrides||typeof data.overrides!=="object")throw Error("Invalid backup");overrides=data.overrides;save();render();$("#sync-status").textContent="Progress and tier ratings imported."}catch(err){$("#sync-status").textContent="Import failed: "+err.message}};
-$("#bulk-tier").onchange=render;$("#bulk-status").onchange=render;render();
+$("#bulk-tier").onchange=render;$("#bulk-status").onchange=render;render();\nfetch("covers.json").then(r=>r.ok?r.json():{}).then(data=>{coverMap=data||{};render()}).catch(()=>{});\n
